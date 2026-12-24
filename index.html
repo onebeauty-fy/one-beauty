@@ -13,6 +13,10 @@ nav{display:flex;gap:8px;overflow-x:auto;padding-bottom:8px}nav button{white-spa
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.stats div{background:var(--tea);border-radius:14px;padding:14px}.stats b{display:block;font-size:28px;font-weight:500}
 .row{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
 #msg{color:#9b3b2e;white-space:pre-wrap}[hidden]{display:none!important}
+.scroll{overflow-x:auto;margin:14px 0}.cols{display:flex;min-width:max-content}.col{width:150px;border-left:1px solid var(--line)}.col header{height:32px;text-align:center}
+.track{position:relative;height:672px;background:repeating-linear-gradient(var(--line) 0 1px,transparent 1px 84px)}.time{width:48px;font-size:12px}
+.time span{position:absolute}.track button,.off{position:absolute;left:3px;right:3px;overflow:hidden;padding:2px 6px;font-size:12px;line-height:1.3;text-align:left;border:0;border-radius:8px;color:var(--ink)}
+.off{background:#d8d2cc}fieldset{border:1px solid var(--line);border-radius:12px;margin:0 0 10px}input[type=checkbox]{width:auto;margin-right:6px}
 </style></head><body><main>
 <h1>ONE BEAUTY SALON</h1><p id="msg" role="alert"></p>
 <form id="login"><label>Email<input id="email" type="email" required autocomplete="username"></label>
@@ -31,6 +35,19 @@ nav{display:flex;gap:8px;overflow-x:auto;padding-bottom:8px}nav button{white-spa
    <select id="salary"><option value="commission">抽成制</option><option value="monthly">月薪制</option><option value="hourly">時薪制</option></select>
    <label>年假天數<input id="leave" type="number" min="0" step="0.5" value="0"></label>
    <button>儲存員工</button> <button type="reset" class="sub">清除</button></form></section>
+ <section id="book" hidden><h2>每日預約</h2>
+ <input id="day" type="date"><button id="new">新增預約</button> <button id="reload" class="sub">重新整理</button>
+ <div id="grid"></div><div id="detail"></div>
+ <form id="bf" hidden><h2 id="bt">新增預約</h2>
+  <label>電話<input id="cp" type="tel" required></label><label>顧客姓名<input id="cn" required></label>
+  <input id="bn" placeholder="預約備註"><input id="sr" placeholder="顧客特殊需求">
+  <div id="items"></div><button type="button" id="more" class="sub">＋ 增加服務</button>
+  <p><button>儲存預約</button> <button type="button" id="close" class="sub">關閉</button></p></form></section>
+ <section id="setting" hidden><h2>服務項目</h2><div id="svl"></div>
+  <form id="svf"><input id="vc" placeholder="分類，例如：手部美甲" required><input id="vn" placeholder="服務名稱" required>
+   <input id="vm" type="number" min="1" placeholder="分鐘數" required><input id="vp" type="number" min="0" placeholder="價格" required><button>新增服務</button></form>
+  <h2>預約表的設計師</h2><div id="dl"></div>
+  <form id="df"><input id="dn" placeholder="設計師稱呼（不需要登入帳號）" required><button>新增設計師</button></form></section>
  <section id="todo" hidden><h2 id="tt"></h2><p>此功能尚未完成。</p></section>
 </div></main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -44,9 +61,9 @@ let me,myRole;
 const ok=r=>{if(r.error){say('操作失敗：'+r.error.message);throw r.error}return r};
 ['首頁','每日預約','月曆總覽','顧客管理','結帳管理','儲值管理','人員管理','業績薪酬','日記帳','營運報表','系統設定'].forEach(n=>{
  const b=document.createElement('button');b.className='sub';b.textContent=n;b.onclick=()=>show(n);$('nav').append(b)});
-function show(n){say();const id=n==='首頁'?'home':n==='人員管理'?'staff':'todo';
- ['home','staff','todo'].forEach(s=>$(s).hidden=s!==id);$('tt').textContent=n;
- if(id==='home')home();if(id==='staff')staff()}
+function show(n){say();const id=n==='首頁'?'home':n==='人員管理'?'staff':n==='每日預約'?'book':n==='系統設定'?'setting':'todo';
+ ['home','staff','book','setting','todo'].forEach(s=>$(s).hidden=s!==id);$('tt').textContent=n;
+ if(id==='home')home();if(id==='staff')staff();if(id==='book')book();if(id==='setting')setting()}
 async function count(q){return ok(await q).count??0}
 async function home(){
  const d=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei'}).format(new Date());
@@ -77,6 +94,85 @@ $('emp').onsubmit=async ev=>{ev.preventDefault();say();
  const e=ok(await db.from('employees').upsert({user_id:id,name:$('name').value.trim(),login_account:$('account').value.trim(),hired_on:$('hired').value||null,salary_type:$('salary').value,annual_leave_days:+$('leave').value},{onConflict:'user_id'}).select('id').single()).data;
  if(role==='designer')ok(await db.from('designers').upsert({employee_id:e.id},{onConflict:'employee_id',ignoreDuplicates:true}));
  $('emp').reset();staff();say('員工資料已儲存。')};
+let svcs=[],des=[],editing=null;
+const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x};
+const tw=t=>new Date(t).toLocaleTimeString('en-GB',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit'});
+const mins=h=>+h.slice(0,2)*60+ +h.slice(3,5);
+const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei'}).format(new Date());
+const canEdit=()=>myRole!=='designer';
+async function load(){
+ svcs=ok(await db.from('services').select('*').eq('is_active',true).order('category')).data;
+ const off=ok(await db.from('users').select('id').eq('is_active',false)).data.map(u=>u.id);
+ des=ok(await db.from('designers').select('id,sort_order,employees(id,name,user_id)').order('sort_order')).data.filter(d=>!off.includes(d.employees.user_id))}
+async function book(){
+ say();if(!$('day').value)$('day').value=today();await load();
+ $('new').hidden=!canEdit();$('detail').textContent='';$('bf').hidden=true;
+ const d=$('day').value,a=d+'T00:00:00+08:00',z=d+'T23:59:59+08:00';
+ const items=ok(await db.from('appointment_items').select('*,services(name),appointments(id,note,special_request,customers(name,phone,color))').eq('active',true).gte('start_at',a).lte('start_at',z)).data;
+ const leave=ok(await db.from('leave_records').select('*').lt('start_at',z).gt('end_at',a)).data;
+ const g=$('grid');g.textContent='';
+ if(!des.length){g.textContent='還沒有設計師，請到「系統設定」新增。';return}
+ const open=660,close=1140,k=1.4,cols=el('div',null,'cols'),axis=el('div',null,'time'),ax=el('div',null,'track');
+ ax.style.background='none';for(let m=open;m<close;m+=60){const t=el('span',m/60+':00');t.style.top=(m-open)*k+'px';ax.append(t)}
+ axis.append(el('header',''),ax);cols.append(axis);
+ const place=(x,s,e)=>{const from=Math.max(open,s<a?open:mins(tw(s))),to=Math.min(close,new Date(e)>new Date(z)?close:mins(tw(e)));x.style.top=(from-open)*k+'px';x.style.height=Math.max(0,to-from)*k+'px'};
+ for(const p of des){const col=el('div',null,'col'),tr=el('div',null,'track');
+  for(const l of leave.filter(l=>!l.employee_id||l.employee_id===p.employees.id)){const x=el('div','休假／公休','off');place(x,new Date(l.start_at)<new Date(a)?'':l.start_at,l.end_at);if(new Date(l.start_at)<new Date(a))x.style.top='0px';tr.append(x)}
+  for(const i of items.filter(i=>i.designer_id===p.id)){const c=i.appointments.customers;
+   const x=el('button',c.name+' '+(i.requested_designer_id?'（指定）':'')+i.services.name+' '+tw(i.start_at)+'–'+tw(i.end_at));
+   x.style.background=c.color;place(x,i.start_at,i.end_at);x.onclick=()=>detail(i.appointment_id);tr.append(x)}
+  col.append(el('header',p.employees.name),tr);cols.append(col)}
+ const sc=el('div',null,'scroll');sc.append(cols);g.append(sc)}
+async function detail(id){
+ const a=ok(await db.from('appointments').select('*,customers(name,phone),appointment_items(*,services(name))').eq('id',id).single()).data;
+ const its=a.appointment_items.filter(i=>i.active),box=$('detail'),name=x=>des.find(p=>p.id===x)?.employees.name||'';
+ box.textContent='';box.append(el('h2',a.customers.name+'　'+a.customers.phone));
+ for(const i of its)box.append(el('div',tw(i.start_at)+'–'+tw(i.end_at)+' '+i.services.name+'｜'+name(i.designer_id)+(i.requested_designer_id?'｜指定 '+name(i.requested_designer_id):'｜未指定'),'row'));
+ box.append(el('p',[a.note,a.special_request].filter(Boolean).join('／')));
+ if(canEdit()){const e=el('button','修改預約'),c=el('button','取消預約','sub');
+  e.onclick=()=>openForm(a,its);c.onclick=async()=>{if(!confirm('確定取消整張預約？'))return;ok(await db.from('appointments').update({status:'cancelled'}).eq('id',id));book()};box.append(e,' ',c)}
+ box.scrollIntoView()}
+function addItem(v){
+ const f=el('fieldset'),sv=el('select'),ds=el('select'),st=el('input'),mn=el('input'),ck=el('input'),lab=el('label'),txt=el('span'),rm=el('button','刪除此服務','sub');
+ svcs.forEach(s=>sv.add(new Option(s.name,s.id)));des.forEach(p=>ds.add(new Option(p.employees.name,p.id)));
+ st.type='time';st.required=true;mn.type='number';mn.min=1;mn.required=true;ck.type='checkbox';rm.type='button';
+ st.value=v?tw(v.start_at):$('items').querySelector('input[type=time]')?.value||'11:00';
+ if(v){sv.value=v.service_id;ds.value=v.designer_id}
+ mn.value=v?(new Date(v.end_at)-new Date(v.start_at))/60000:svcs[0].minutes;
+ let req=v?.requested_designer_id||null;ck.checked=!!req;
+ const label=()=>txt.textContent='指定 '+(des.find(p=>p.id===(req||ds.value))?.employees.name||'');
+ sv.onchange=()=>mn.value=svcs.find(s=>s.id===sv.value).minutes;
+ ds.onchange=label;ck.onchange=()=>{req=ck.checked?ds.value:null;label()};rm.onclick=()=>f.remove();label();
+ lab.append(ck,txt);f.append(sv,el('label','實際服務設計師'),ds,lab,el('label','開始時間'),st,el('label','分鐘數'),mn,rm);
+ f.read=()=>({service_id:sv.value,designer_id:ds.value,requested_designer_id:req,start:st.value,minutes:+mn.value});
+ $('items').append(f)}
+function openForm(a,its){
+ if(!svcs.length||!des.length)return say('請先到「系統設定」新增服務項目和設計師。');
+ editing=a?.id||null;$('bf').reset();$('items').textContent='';$('bt').textContent=a?'修改預約':'新增預約';
+ if(a){$('cp').value=a.customers.phone;$('cn').value=a.customers.name;$('bn').value=a.note||'';$('sr').value=a.special_request||'';its.forEach(addItem)}else addItem();
+ $('bf').hidden=false;$('bf').scrollIntoView()}
+$('new').onclick=()=>openForm();$('more').onclick=()=>addItem();$('close').onclick=()=>$('bf').hidden=true;
+$('day').onchange=$('reload').onclick=()=>book();
+$('cp').onchange=async()=>{const c=ok(await db.from('customers').select('name').eq('phone',$('cp').value.trim()).is('merged_into',null).maybeSingle()).data;if(c)$('cn').value=c.name};
+$('bf').onsubmit=async ev=>{ev.preventDefault();say();
+ const d=$('day').value,list=[...$('items').children].map(f=>f.read());
+ if(!list.length)return say('請至少加入一項服務。');
+ if(list.some(i=>mins(i.start)<660||mins(i.start)+i.minutes>1140)){say('服務時間需在 11:00–19:00 之間。');return alert($('msg').textContent)}
+ const r=await db.rpc('save_appointment',{p_id:editing,p_name:$('cn').value.trim(),p_phone:$('cp').value.trim(),p_note:$('bn').value,p_request:$('sr').value,
+  p_items:list.map(i=>{const s=new Date(d+'T'+i.start+':00+08:00');return{...i,start_at:s.toISOString(),end_at:new Date(+s+i.minutes*60000).toISOString()}})});
+ if(r.error){const m=r.error.message.includes('no_overlap')?'時間衝突：同一位設計師在這個時段已有服務。':'儲存失敗：'+r.error.message;say(m);return alert(m)}
+ book()};
+async function setting(){
+ await load();const admin=myRole==='admin';$('svf').hidden=$('df').hidden=!admin;
+ $('svl').textContent='';svcs.forEach(s=>$('svl').append(el('div',s.category+'｜'+s.name+'　'+s.minutes+'分　$'+s.price,'row')));
+ $('dl').textContent='';des.forEach(p=>$('dl').append(el('div',p.employees.name,'row')));
+ if(!admin)return;
+ const emps=ok(await db.from('employees').select('*')).data;
+ for(const e of emps.filter(e=>!des.some(p=>p.employees.id===e.id))){const b=el('button','把「'+e.name+'」加入預約表','sub');
+  b.onclick=async()=>{ok(await db.from('designers').insert({employee_id:e.id}));setting()};$('dl').append(b)}}
+$('svf').onsubmit=async ev=>{ev.preventDefault();ok(await db.from('services').insert({category:$('vc').value,name:$('vn').value,minutes:+$('vm').value,price:+$('vp').value}));$('svf').reset();setting()};
+$('df').onsubmit=async ev=>{ev.preventDefault();const e=ok(await db.from('employees').insert({name:$('dn').value.trim()}).select('id').single()).data;
+ ok(await db.from('designers').insert({employee_id:e.id,sort_order:des.length}));$('df').reset();setting()};
 async function enter(){
  const s=(await db.auth.getSession()).data.session;
  $('login').hidden=!!s;$('app').hidden=true;if(!s)return;
