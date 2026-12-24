@@ -1,0 +1,92 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>ONE BEAUTY SALON 營運管理</title>
+<style>
+:root{--bg:#faf6f0;--tea:#ead9c6;--brown:#6f5443;--ink:#3b2f28;--line:#e3d6c8}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"PingFang TC","Noto Sans TC",sans-serif}
+main{max-width:760px;margin:auto;padding:20px}
+h1{font:500 22px/1.4 Georgia,serif;letter-spacing:.08em;color:var(--brown);margin:8px 0 20px}h2{font-size:17px;margin:28px 0 10px}
+input,select,button{font:inherit;padding:11px 14px;border-radius:10px;border:1px solid var(--line);background:#fff;color:inherit}
+input,select{width:100%;margin-bottom:10px}label{font-size:14px;color:var(--brown)}
+button{background:var(--brown);border-color:var(--brown);color:#fff;cursor:pointer}button.sub{background:transparent;color:var(--brown)}
+nav{display:flex;gap:8px;overflow-x:auto;padding-bottom:8px}nav button{white-space:nowrap}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.stats div{background:var(--tea);border-radius:14px;padding:14px}.stats b{display:block;font-size:28px;font-weight:500}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+#msg{color:#9b3b2e;white-space:pre-wrap}[hidden]{display:none!important}
+</style></head><body><main>
+<h1>ONE BEAUTY SALON</h1><p id="msg" role="alert"></p>
+<form id="login"><label>Email<input id="email" type="email" required autocomplete="username"></label>
+<label>密碼<input id="pw" type="password" required autocomplete="current-password"></label><button>登入</button></form>
+<div id="app" hidden>
+ <div class="row"><span id="who"></span><button class="sub" id="out">登出</button></div>
+ <nav id="nav"></nav>
+ <section id="home"><h2>今日總覽</h2><div class="stats"><div><b id="s1">–</b>預約服務</div><div><b id="s2">–</b>顧客總數</div><div><b id="s3">–</b>員工人數</div></div></section>
+ <section id="staff" hidden><h2>員工資料</h2><div id="list"></div>
+  <form id="emp" hidden><h2 id="ft">新增員工</h2>
+   <p>先到 Supabase 的 Authentication 建立使用者，再把 UID 貼到這裡。</p>
+   <input id="uid" placeholder="使用者 UID" required pattern="[0-9a-fA-F\-]{36}">
+   <input id="name" placeholder="姓名" required><input id="account" placeholder="登入 Email" type="email" required>
+   <select id="role"><option value="designer">設計師</option><option value="frontdesk">櫃檯</option><option value="admin">管理者</option></select>
+   <label>到職日期<input id="hired" type="date"></label>
+   <select id="salary"><option value="commission">抽成制</option><option value="monthly">月薪制</option><option value="hourly">時薪制</option></select>
+   <label>年假天數<input id="leave" type="number" min="0" step="0.5" value="0"></label>
+   <button>儲存員工</button> <button type="reset" class="sub">清除</button></form></section>
+ <section id="todo" hidden><h2 id="tt"></h2><p>此功能尚未完成。</p></section>
+</div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const say=t=>$('msg').textContent=t||'';
+if(!window.supabase)say('連線元件載入失敗，請檢查網路後重新整理。');
+const db=supabase.createClient('https://vqxzenfzdjuyjnbouahd.supabase.co','sb_publishable_bSyUdZTenWgzwpbV5n3xuQ_G6Vapvzj');
+const roles={admin:'管理者',designer:'設計師',frontdesk:'櫃檯'};
+let me,myRole;
+const ok=r=>{if(r.error){say('操作失敗：'+r.error.message);throw r.error}return r};
+['首頁','每日預約','月曆總覽','顧客管理','結帳管理','儲值管理','人員管理','業績薪酬','日記帳','營運報表','系統設定'].forEach(n=>{
+ const b=document.createElement('button');b.className='sub';b.textContent=n;b.onclick=()=>show(n);$('nav').append(b)});
+function show(n){say();const id=n==='首頁'?'home':n==='人員管理'?'staff':'todo';
+ ['home','staff','todo'].forEach(s=>$(s).hidden=s!==id);$('tt').textContent=n;
+ if(id==='home')home();if(id==='staff')staff()}
+async function count(q){return ok(await q).count??0}
+async function home(){
+ const d=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei'}).format(new Date());
+ const head={count:'exact',head:true};
+ $('s1').textContent=await count(db.from('appointment_items').select('*',head).eq('active',true).gte('start_at',d+'T00:00:00+08:00').lte('start_at',d+'T23:59:59+08:00'));
+ $('s2').textContent=await count(db.from('customers').select('*',head).is('merged_into',null));
+ $('s3').textContent=await count(db.from('employees').select('*',head))}
+async function staff(){
+ const emps=ok(await db.from('employees').select('*').order('name')).data;
+ const users=ok(await db.from('users').select('*')).data;
+ $('emp').hidden=myRole!=='admin';$('list').textContent='';
+ for(const e of emps){
+  const u=users.find(x=>x.id===e.user_id),row=document.createElement('div');row.className='row';
+  const t=document.createElement('span');t.textContent=e.name+(u?'　'+roles[u.role_id]+(u.is_active?'':'（已停用）'):'');row.append(t);
+  if(myRole==='admin'&&u){const box=document.createElement('span');
+   const add=(label,fn)=>{const b=document.createElement('button');b.className='sub';b.textContent=label;b.onclick=fn;box.append(b,' ')};
+   add('修改',()=>{$('uid').value=u.id;$('name').value=e.name;$('account').value=e.login_account||'';$('role').value=u.role_id;$('role').disabled=u.id===me;
+    $('hired').value=e.hired_on||'';$('salary').value=e.salary_type||'commission';$('leave').value=e.annual_leave_days;$('ft').textContent='修改員工';$('emp').scrollIntoView()});
+   if(u.id!==me)add(u.is_active?'停用':'啟用',async()=>{if(!confirm('確定要'+(u.is_active?'停用 ':'啟用 ')+e.name+'？'))return;
+    ok(await db.from('users').update({is_active:!u.is_active}).eq('id',u.id));staff()});
+   row.append(box)}
+  $('list').append(row)}}
+$('emp').onreset=()=>{$('ft').textContent='新增員工';$('role').disabled=false};
+$('emp').onsubmit=async ev=>{ev.preventDefault();say();
+ const id=$('uid').value.trim(),role=id===me?myRole:$('role').value;
+ const old=ok(await db.from('users').select('id').eq('id',id).maybeSingle()).data;
+ ok(old?await db.from('users').update({role_id:role}).eq('id',id):await db.from('users').insert({id,role_id:role}));
+ const e=ok(await db.from('employees').upsert({user_id:id,name:$('name').value.trim(),login_account:$('account').value.trim(),hired_on:$('hired').value||null,salary_type:$('salary').value,annual_leave_days:+$('leave').value},{onConflict:'user_id'}).select('id').single()).data;
+ if(role==='designer')ok(await db.from('designers').upsert({employee_id:e.id},{onConflict:'employee_id',ignoreDuplicates:true}));
+ $('emp').reset();staff();say('員工資料已儲存。')};
+async function enter(){
+ const s=(await db.auth.getSession()).data.session;
+ $('login').hidden=!!s;$('app').hidden=true;if(!s)return;
+ me=s.user.id;
+ const u=ok(await db.from('users').select('role_id,is_active').eq('id',me).maybeSingle()).data;
+ if(!u||!u.is_active){await db.auth.signOut();$('login').hidden=false;return say('此帳號尚未開通或已停用。')}
+ myRole=u.role_id;$('who').textContent=roles[myRole]+'　'+s.user.email;$('app').hidden=false;show('首頁')}
+$('login').onsubmit=async ev=>{ev.preventDefault();say();
+ const r=await db.auth.signInWithPassword({email:$('email').value,password:$('pw').value});
+ if(r.error)return say('登入失敗，請確認 Email 與密碼。');$('pw').value='';enter()};
+$('out').onclick=async()=>{await db.auth.signOut();say();enter()};
+enter();
+</script></body></html>
